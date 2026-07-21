@@ -4,10 +4,12 @@ import com.example.ecommerce.dto.*;
 import com.example.ecommerce.entity.*;
 import com.example.ecommerce.exception.InsufficientStockException;
 import com.example.ecommerce.exception.InvalidOrderStateException;
+import com.example.ecommerce.exception.OrderAccessDeniedException;
 import com.example.ecommerce.exception.ResourceNotFoundException;
 import com.example.ecommerce.repository.OrderRepository;
 import com.example.ecommerce.repository.ProductRepository;
 import com.example.ecommerce.repository.UserRepository;
+import com.example.ecommerce.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,18 +26,22 @@ public class OrderService {
     private final UserRepository userRepository;
 
     /**
-     * Places an order: validates the user and every product/quantity pair,
-     * checks stock availability, deducts inventory, and persists the Order
-     * with its OrderItems. The whole thing runs in one transaction — if
-     * anything fails partway through (e.g. item 3 of 5 has insufficient
-     * stock), everything rolls back, so we never end up with half-deducted
-     * stock or an order missing items.
+     * Places an order for the given (authenticated) user id. The user id
+     * comes from the JWT via the controller — never trusted from the
+     * request body — so a customer can only ever place an order as
+     * themselves.
+     *
+     * Validates every product/quantity pair, checks stock availability,
+     * deducts inventory, and persists the Order with its OrderItems. The
+     * whole thing runs in one transaction — if anything fails partway
+     * through (e.g. item 3 of 5 has insufficient stock), everything rolls
+     * back, so we never end up with half-deducted stock or an order
+     * missing items.
      */
     @Transactional
-    public OrderResponse placeOrder(PlaceOrderRequest request) {
-        User user = userRepository.findById(request.getUserId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "User not found with id: " + request.getUserId()));
+    public OrderResponse placeOrder(Long userId, PlaceOrderRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
         Order order = Order.builder()
                 .user(user)
@@ -76,14 +82,34 @@ public class OrderService {
         return toResponse(saved);
     }
 
-    public OrderResponse getOrderById(Long id) {
+    /**
+     * Returns a single order, but only if the requester owns it or is an
+     * ADMIN. Anyone else gets a 403, even though the order itself exists —
+     * this is a data-level rule that a URL pattern alone can't express.
+     */
+    public OrderResponse getOrderById(Long id, UserPrincipal currentUser) {
         Order order = orderRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + id));
+
+        boolean isOwner = order.getUser().getId().equals(currentUser.getId());
+        if (!isOwner && !currentUser.isAdmin()) {
+            throw new OrderAccessDeniedException("You do not have permission to view this order");
+        }
+
         return toResponse(order);
     }
 
+    /** Admin-only — full list across every user, enforced at the URL level in SecurityConfig. */
     public List<OrderResponse> getAllOrders() {
         return orderRepository.findAll()
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    /** Returns only the authenticated user's own orders. */
+    public List<OrderResponse> getMyOrders(Long userId) {
+        return orderRepository.findByUserId(userId)
                 .stream()
                 .map(this::toResponse)
                 .toList();

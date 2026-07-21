@@ -1,5 +1,6 @@
 package com.example.ecommerce.security;
 
+import com.example.ecommerce.entity.Role;
 import com.example.ecommerce.entity.User;
 import lombok.Getter;
 import org.springframework.security.core.GrantedAuthority;
@@ -21,15 +22,21 @@ public class UserPrincipal implements UserDetails {
     private final Long id;
     private final String email;
     private final String password;
+    private final Role role;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(User user) {
         this.id = user.getId();
         this.email = user.getEmail();
         this.password = user.getPassword();
+        this.role = user.getRole();
         // Prefixing with "ROLE_" is a Spring Security convention required
         // for hasRole()/@PreAuthorize("hasRole(...)") checks to work.
         this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+    }
+
+    public boolean isAdmin() {
+        return role == Role.ADMIN;
     }
 
     @Override

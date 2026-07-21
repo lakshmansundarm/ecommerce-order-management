@@ -6,10 +6,12 @@ import com.example.ecommerce.dto.PlaceOrderRequest;
 import com.example.ecommerce.entity.*;
 import com.example.ecommerce.exception.InsufficientStockException;
 import com.example.ecommerce.exception.InvalidOrderStateException;
+import com.example.ecommerce.exception.OrderAccessDeniedException;
 import com.example.ecommerce.exception.ResourceNotFoundException;
 import com.example.ecommerce.repository.OrderRepository;
 import com.example.ecommerce.repository.ProductRepository;
 import com.example.ecommerce.repository.UserRepository;
+import com.example.ecommerce.security.UserPrincipal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +42,7 @@ class OrderServiceTest {
     private OrderService orderService;
 
     private User testUser;
+    private User otherUser;
     private Product testProduct;
 
     @BeforeEach
@@ -48,6 +51,13 @@ class OrderServiceTest {
                 .id(1L)
                 .name("Test Customer")
                 .email("customer@test.com")
+                .role(Role.CUSTOMER)
+                .build();
+
+        otherUser = User.builder()
+                .id(2L)
+                .name("Someone Else")
+                .email("other@test.com")
                 .role(Role.CUSTOMER)
                 .build();
 
@@ -66,7 +76,7 @@ class OrderServiceTest {
 
     @Test
     void placeOrder_withValidRequest_deductsStockAndCreatesOrder() {
-        PlaceOrderRequest request = new PlaceOrderRequest(1L, List.of(new OrderItemRequest(1L, 5)));
+        PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 5)));
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
         when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
@@ -77,7 +87,7 @@ class OrderServiceTest {
             return order;
         });
 
-        OrderResponse response = orderService.placeOrder(request);
+        OrderResponse response = orderService.placeOrder(1L, request);
 
         assertThat(response.getId()).isEqualTo(100L);
         assertThat(response.getStatus()).isEqualTo(OrderStatus.PLACED);
@@ -90,15 +100,17 @@ class OrderServiceTest {
 
     @Test
     void placeOrder_withInsufficientStock_throwsExceptionAndDoesNotDeductStock() {
-        PlaceOrderRequest request = new PlaceOrderRequest(1L, List.of(new OrderItemRequest(1L, 9999)));
+        PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 9999)));
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
         when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
 
-        assertThatThrownBy(() -> orderService.placeOrder(request))
+        assertThatThrownBy(() -> orderService.placeOrder(1L, request))
                 .isInstanceOf(InsufficientStockException.class)
                 .hasMessageContaining("Insufficient stock");
 
+        // Critical assertion: stock must be unchanged after a failed order,
+        // and no order should ever have been persisted.
         assertThat(testProduct.getStockQuantity()).isEqualTo(50);
         verify(productRepository, never()).save(any(Product.class));
         verify(orderRepository, never()).save(any(Order.class));
@@ -106,25 +118,63 @@ class OrderServiceTest {
 
     @Test
     void placeOrder_withInvalidUserId_throwsResourceNotFoundException() {
-        PlaceOrderRequest request = new PlaceOrderRequest(999L, List.of(new OrderItemRequest(1L, 1)));
+        PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(1L, 1)));
 
         when(userRepository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> orderService.placeOrder(request))
+        assertThatThrownBy(() -> orderService.placeOrder(999L, request))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("User not found");
     }
 
     @Test
     void placeOrder_withInvalidProductId_throwsResourceNotFoundException() {
-        PlaceOrderRequest request = new PlaceOrderRequest(1L, List.of(new OrderItemRequest(999L, 1)));
+        PlaceOrderRequest request = new PlaceOrderRequest(List.of(new OrderItemRequest(999L, 1)));
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
         when(productRepository.findById(999L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> orderService.placeOrder(request))
+        assertThatThrownBy(() -> orderService.placeOrder(1L, request))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Product not found");
+    }
+
+    @Test
+    void getOrderById_whenRequesterIsOwner_succeeds() {
+        Order order = Order.builder().id(1L).user(testUser).status(OrderStatus.PLACED)
+                .totalAmount(BigDecimal.TEN).orderItems(List.of()).build();
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        UserPrincipal owner = new UserPrincipal(testUser);
+        OrderResponse response = orderService.getOrderById(1L, owner);
+
+        assertThat(response.getUserId()).isEqualTo(1L);
+    }
+
+    @Test
+    void getOrderById_whenRequesterIsNotOwnerOrAdmin_throwsAccessDenied() {
+        Order order = Order.builder().id(1L).user(testUser).status(OrderStatus.PLACED)
+                .totalAmount(BigDecimal.TEN).orderItems(List.of()).build();
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        UserPrincipal notOwner = new UserPrincipal(otherUser);
+
+        assertThatThrownBy(() -> orderService.getOrderById(1L, notOwner))
+                .isInstanceOf(OrderAccessDeniedException.class);
+    }
+
+    @Test
+    void getOrderById_whenRequesterIsAdmin_succeedsEvenIfNotOwner() {
+        Order order = Order.builder().id(1L).user(testUser).status(OrderStatus.PLACED)
+                .totalAmount(BigDecimal.TEN).orderItems(List.of()).build();
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        User admin = User.builder().id(3L).name("Admin").email("admin@test.com").role(Role.ADMIN).build();
+        UserPrincipal adminPrincipal = new UserPrincipal(admin);
+
+        OrderResponse response = orderService.getOrderById(1L, adminPrincipal);
+
+        assertThat(response.getId()).isEqualTo(1L);
     }
 
     @Test
@@ -157,6 +207,7 @@ class OrderServiceTest {
 
         when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
 
+        // CONFIRMED -> DELIVERED is not a legal transition; SHIPPED must happen first.
         assertThatThrownBy(() -> orderService.updateOrderStatus(1L, OrderStatus.DELIVERED))
                 .isInstanceOf(InvalidOrderStateException.class)
                 .hasMessageContaining("Cannot transition");
