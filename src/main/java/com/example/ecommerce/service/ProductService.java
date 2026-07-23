@@ -5,6 +5,7 @@ import com.example.ecommerce.dto.ProductResponse;
 import com.example.ecommerce.entity.Category;
 import com.example.ecommerce.entity.Product;
 import com.example.ecommerce.entity.Seller;
+import com.example.ecommerce.exception.ProductAccessDeniedException;
 import com.example.ecommerce.exception.ResourceNotFoundException;
 import com.example.ecommerce.repository.CategoryRepository;
 import com.example.ecommerce.repository.ProductRepository;
@@ -13,6 +14,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -33,11 +36,28 @@ public class ProductService {
         return toResponse(product);
     }
 
-    public ProductResponse createProduct(ProductRequest request) {
+    /** Only the products belonging to the given (authenticated) seller's user id. */
+    public List<ProductResponse> getMyProducts(Long userId) {
+        Seller seller = sellerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("No seller profile found for this account"));
+        return productRepository.findBySellerId(seller.getId())
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    /**
+     * Creates a product owned by the given (authenticated) seller's user id
+     * — never trusted from the request body. Throws if this account has no
+     * seller profile at all (shouldn't normally happen, since only SELLER
+     * role can reach this endpoint per SecurityConfig).
+     */
+    public ProductResponse createProduct(Long userId, ProductRequest request) {
+        Seller seller = sellerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("No seller profile found for this account"));
+
         Category category = categoryRepository.findById(request.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + request.getCategoryId()));
-        Seller seller = sellerRepository.findById(request.getSellerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Seller not found with id: " + request.getSellerId()));
 
         Product product = Product.builder()
                 .name(request.getName())
@@ -52,31 +72,41 @@ public class ProductService {
         return toResponse(saved);
     }
 
-    public ProductResponse updateProduct(Long id, ProductRequest request) {
-        Product product = productRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
+    /** Updating a product is only allowed if the authenticated user owns it. */
+    public ProductResponse updateProduct(Long userId, Long productId, ProductRequest request) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
+
+        assertOwnership(product, userId);
 
         Category category = categoryRepository.findById(request.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + request.getCategoryId()));
-        Seller seller = sellerRepository.findById(request.getSellerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Seller not found with id: " + request.getSellerId()));
 
         product.setName(request.getName());
         product.setDescription(request.getDescription());
         product.setPrice(request.getPrice());
         product.setStockQuantity(request.getStockQuantity());
         product.setCategory(category);
-        product.setSeller(seller);
 
         Product updated = productRepository.save(product);
         return toResponse(updated);
     }
 
-    public void deleteProduct(Long id) {
-        if (!productRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Product not found with id: " + id);
+    /** Deleting a product is only allowed if the authenticated user owns it. */
+    public void deleteProduct(Long userId, Long productId) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
+
+        assertOwnership(product, userId);
+
+        productRepository.deleteById(productId);
+    }
+
+    private void assertOwnership(Product product, Long userId) {
+        boolean isOwner = product.getSeller().getUser().getId().equals(userId);
+        if (!isOwner) {
+            throw new ProductAccessDeniedException("You do not have permission to modify this product");
         }
-        productRepository.deleteById(id);
     }
 
     private ProductResponse toResponse(Product product) {

@@ -31,6 +31,6 @@ public class ProductRequest {
     @NotNull(message = "categoryId is required")
     private Long categoryId;
 
-    @NotNull(message = "sellerId is required")
-    private Long sellerId;
+    // No sellerId here on purpose — the owning seller is derived from the
+    // authenticated JWT (see ProductController), not trusted from the client.
 }

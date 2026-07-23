@@ -28,9 +28,15 @@ import java.util.List;
  *
  * Rules:
  * - /api/auth/**            -> public (signup/login)
+ * - GET /api/products/my    -> SELLER only (their own products) — must be
+ *   listed BEFORE the general GET /api/products/** rule below, since Spring
+ *   Security uses first-match-wins and /my would otherwise be swept up by
+ *   the broader public rule.
  * - GET /api/products/**    -> public (anyone can browse products)
  * - GET /api/categories/**  -> public (anyone can browse categories)
- * - write ops on products   -> SELLER or ADMIN only
+ * - write ops on products   -> SELLER only (not ADMIN — admins have no
+ *   Seller profile to derive ownership from, since product ownership is
+ *   now taken from the JWT rather than a client-supplied sellerId)
  * - write ops on categories -> ADMIN only
  * - GET /api/orders (exact) -> ADMIN only (every order in the system)
  * - GET /api/orders/my      -> any authenticated user (their own orders only)
@@ -95,13 +101,15 @@ public class SecurityConfig {
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/products/my").hasRole("SELLER")
                 .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/categories/**").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/products/**").hasAnyRole("SELLER", "ADMIN")
-                .requestMatchers(HttpMethod.PUT, "/api/products/**").hasAnyRole("SELLER", "ADMIN")
-                .requestMatchers(HttpMethod.DELETE, "/api/products/**").hasAnyRole("SELLER", "ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/products/**").hasRole("SELLER")
+                .requestMatchers(HttpMethod.PUT, "/api/products/**").hasRole("SELLER")
+                .requestMatchers(HttpMethod.DELETE, "/api/products/**").hasRole("SELLER")
                 .requestMatchers(HttpMethod.POST, "/api/categories/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.PUT, "/api/categories/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.DELETE, "/api/categories/**").hasRole("ADMIN")
@@ -114,3 +122,4 @@ public class SecurityConfig {
         return http.build();
     }
 }
+
