@@ -38,6 +38,11 @@ public class Product {
     @Column(nullable = false)
     private Integer stockQuantity;
 
+    // Nullable on purpose — older products created before this feature
+    // existed won't have one, and the frontend falls back to a placeholder.
+    @Column(length = 500)
+    private String imageUrl;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_id", nullable = false)
     private Category category;

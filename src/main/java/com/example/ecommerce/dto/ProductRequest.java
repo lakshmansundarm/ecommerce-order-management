@@ -31,6 +31,10 @@ public class ProductRequest {
     @NotNull(message = "categoryId is required")
     private Long categoryId;
 
+    // Optional — a Cloudinary URL from the frontend's direct upload widget.
+    // Nullable so products can still be created without an image.
+    private String imageUrl;
+
     // No sellerId here on purpose — the owning seller is derived from the
     // authenticated JWT (see ProductController), not trusted from the client.
 }

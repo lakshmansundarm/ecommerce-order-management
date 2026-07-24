@@ -64,6 +64,7 @@ public class ProductService {
                 .description(request.getDescription())
                 .price(request.getPrice())
                 .stockQuantity(request.getStockQuantity())
+                .imageUrl(request.getImageUrl())
                 .category(category)
                 .seller(seller)
                 .build();
@@ -86,6 +87,7 @@ public class ProductService {
         product.setDescription(request.getDescription());
         product.setPrice(request.getPrice());
         product.setStockQuantity(request.getStockQuantity());
+        product.setImageUrl(request.getImageUrl());
         product.setCategory(category);
 
         Product updated = productRepository.save(product);
@@ -116,6 +118,7 @@ public class ProductService {
                 .description(product.getDescription())
                 .price(product.getPrice())
                 .stockQuantity(product.getStockQuantity())
+                .imageUrl(product.getImageUrl())
                 .categoryId(product.getCategory().getId())
                 .categoryName(product.getCategory().getName())
                 .sellerId(product.getSeller().getId())
